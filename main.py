@@ -144,6 +144,15 @@ def fixed(data, end, width):
 
 
 def main():
+    # program/v1 harness contract: /input -> /output when present,
+    # otherwise the spec's stdin -> stdout.
+    try:
+        fin = os.open("/input", os.O_RDONLY)
+    except OSError:
+        fin = None
+    if fin is not None:
+        os.dup2(fin, 0)
+        os.dup2(os.open("/output", os.O_WRONLY | os.O_CREAT | os.O_TRUNC), 1)
     try:
         size = os.fstat(0).st_size
     except OSError:
