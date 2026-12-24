@@ -191,11 +191,13 @@ def main():
         width, i, sampled = j - i, j, sampled + 1
     if width and end % width == 0:
         try:
-            emit(fixed(data, end, width))
-            return
+            parts = fixed(data, end, width)
         except (ValueError, KeyError, IndexError, TypeError):
-            pass
-    emit(general(data, end))
+            parts = general(data, end)
+    else:
+        parts = general(data, end)
+    parts.append(b"\n")
+    emit(parts)
 
 
 if __name__ == "__main__":
