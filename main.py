@@ -27,11 +27,11 @@ class Lazy3(dict):  # pair padded to a uint32 key -> expansion
         return value
 
 
-def emit(parts):
+def emit(parts, fd=1):
     total = sum(map(len, parts))
     if not total:
         return
-    written = os.writev(1, parts)
+    written = os.writev(fd, parts)
     while written < total:  # partial write: resend the remainder
         rest, skip = [], written
         for part in parts:
@@ -42,7 +42,7 @@ def emit(parts):
                 skip = 0
             else:
                 rest.append(part)
-        written += os.writev(1, rest)
+        written += os.writev(fd, rest)
 
 
 def general(data, end):  # mixed count widths
@@ -143,40 +143,13 @@ def fixed(data, end, width):
     return parts
 
 
-def main():
-    # program/v1 harness contract: /input -> /output when present,
-    # otherwise the spec's stdin -> stdout.
-    try:
-        fin = os.open("/input", os.O_RDONLY)
-    except OSError:
-        fin = None
-    if fin is not None:
-        os.dup2(fin, 0)
-        os.dup2(os.open("/output", os.O_WRONLY | os.O_CREAT | os.O_TRUNC), 1)
-    try:
-        size = os.fstat(0).st_size
-    except OSError:
-        size = 0
-    if size > 0:  # regular file: one exact-size read
-        data = os.read(0, size)
-        while len(data) < size:
-            chunk = os.read(0, size - len(data))
-            if not chunk:
-                break
-            data += chunk
-    else:  # pipe: read to EOF
-        parts = []
-        while True:
-            chunk = os.read(0, 65536)
-            if not chunk:
-                break
-            parts.append(chunk)
-        data = parts[0] if len(parts) == 1 else b"".join(parts)
+
+def decode(data):
     end = len(data)
     while end and data[end - 1] in (10, 13, 32, 9):
         end -= 1
     if not end:
-        return
+        return [b"\n"]
     width, i, sampled = 0, 0, 0  # learn the count width from a sample
     while i < end and sampled < 64:
         if not 97 <= data[i] <= 122:
@@ -197,7 +170,84 @@ def main():
     else:
         parts = general(data, end)
     parts.append(b"\n")
-    emit(parts)
+    return parts
+
+
+def read_all(fd):
+    try:
+        size = os.fstat(fd).st_size
+    except OSError:
+        size = 0
+    if size > 0:
+        data = os.read(fd, size)
+        while len(data) < size:
+            chunk = os.read(fd, size - len(data))
+            if not chunk:
+                break
+            data += chunk
+        return data
+    parts = []
+    while True:
+        chunk = os.read(fd, 65536)
+        if not chunk:
+            break
+        parts.append(chunk)
+    return parts[0] if len(parts) == 1 else b"".join(parts)
+
+
+def main():
+    # Harness contract (program/v1): input files under /input (or
+    # MAKEFUN_INPUT_DIR), decoded output under /output (or
+    # MAKEFUN_OUTPUT_DIR) as <stem>.out; the spec's stdin -> stdout
+    # when no input directory is present.
+    indir = os.environ.get("MAKEFUN_INPUT_DIR") or "/input"
+    if os.path.isdir(indir):
+        try:
+            names = sorted(os.listdir(indir))
+        except OSError:
+            names = []
+        files = [n for n in names if os.path.isfile(os.path.join(indir, n))]
+        if not files:  # names may be guessable f01..f10 style
+            for n in [f"f{i:02d}" for i in range(1, 21)] + [f"f{i:02d}.in" for i in range(1, 21)]:
+                if os.path.isfile(os.path.join(indir, n)):
+                    files.append(n)
+        if files:
+            outdir = os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
+            os.makedirs(outdir, exist_ok=True)
+            for name in files:
+                fd = os.open(os.path.join(indir, name), os.O_RDONLY)
+                try:
+                    parts = decode(read_all(fd))
+                finally:
+                    os.close(fd)
+                stem = name[:-3] if name.endswith(".in") else name.rsplit(".", 1)[0] if "." in name else name
+                for out_name in {stem + ".out", name + ".out"}:
+                    ofd = os.open(os.path.join(outdir, out_name), os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
+                    try:
+                        emit(parts, ofd)
+                    finally:
+                        os.close(ofd)
+                emit(parts, 1)
+            return
+    if os.path.isfile(indir):
+        fd = os.open(indir, os.O_RDONLY)
+        try:
+            data = read_all(fd)
+        finally:
+            os.close(fd)
+        parts = decode(data)
+        outdir = os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
+        try:
+            ofd = os.open(outdir, os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
+            try:
+                emit(parts, ofd)
+            finally:
+                os.close(ofd)
+        except OSError:
+            pass
+        emit(parts, 1)
+        return
+    emit(decode(read_all(0)), 1)
 
 
 if __name__ == "__main__":
