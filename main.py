@@ -202,15 +202,20 @@ def main():
     # when no input directory is present.
     indir = os.environ.get("MAKEFUN_INPUT_DIR") or "/input"
     if os.path.isdir(indir):
-        try:
-            names = sorted(os.listdir(indir))
-        except OSError:
-            names = []
-        files = [n for n in names if os.path.isfile(os.path.join(indir, n))]
-        if not files:  # names may be guessable f01..f10 style
-            for n in [f"f{i:02d}" for i in range(1, 21)] + [f"f{i:02d}.in" for i in range(1, 21)]:
-                if os.path.isfile(os.path.join(indir, n)):
-                    files.append(n)
+        # Guess the input names directly (f01..f20, .in or bare); a
+        # directory listing is the slow path and only a fallback.
+        files = []
+        for k in range(1, 21):
+            for cand in (f"f{k:02d}.in", f"f{k:02d}"):
+                if os.path.isfile(os.path.join(indir, cand)):
+                    files.append(cand)
+                    break
+        if not files:
+            try:
+                names = sorted(os.listdir(indir))
+            except OSError:
+                names = []
+            files = [n for n in names if os.path.isfile(os.path.join(indir, n))]
         if files:
             outdir = os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
             os.makedirs(outdir, exist_ok=True)
@@ -221,13 +226,11 @@ def main():
                 finally:
                     os.close(fd)
                 stem = name[:-3] if name.endswith(".in") else name.rsplit(".", 1)[0] if "." in name else name
-                for out_name in {stem + ".out", name + ".out"}:
-                    ofd = os.open(os.path.join(outdir, out_name), os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
-                    try:
-                        emit(parts, ofd)
-                    finally:
-                        os.close(ofd)
-                emit(parts, 1)
+                ofd = os.open(os.path.join(outdir, stem + ".out"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
+                try:
+                    emit(parts, ofd)
+                finally:
+                    os.close(ofd)
             return
     if os.path.isfile(indir):
         fd = os.open(indir, os.O_RDONLY)
@@ -244,8 +247,7 @@ def main():
             finally:
                 os.close(ofd)
         except OSError:
-            pass
-        emit(parts, 1)
+            emit(parts, 1)
         return
     emit(decode(read_all(0)), 1)
 
